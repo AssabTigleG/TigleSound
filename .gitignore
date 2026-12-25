@@ -1,0 +1,7 @@
+*.obj
+*.res
+bin/*.lib
+bin/*.exp
+bin/*.pdb
+bin/*.ilk
+TigleSound.ini
