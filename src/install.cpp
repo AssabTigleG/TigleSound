@@ -12,6 +12,31 @@ namespace {
 constexpr GUID kCLSID_MMDeviceEnumerator = { 0xBCDE0395, 0xE52F, 0x467C, { 0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E } };
 constexpr GUID kIID_IMMDeviceEnumerator  = { 0xA95664D2, 0x9614, 0x4F35, { 0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6 } };
 
+void RestartAudioService() {
+    SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (!scm) return;
+    SC_HANDLE svc = OpenServiceW(scm, L"Audiosrv", SERVICE_STOP | SERVICE_START | SERVICE_QUERY_STATUS);
+    if (svc) {
+        SERVICE_STATUS_PROCESS ssp = {};
+        DWORD needed = 0;
+        if (ControlService(svc, SERVICE_CONTROL_STOP, reinterpret_cast<LPSERVICE_STATUS>(&ssp))) {
+            for (int i = 0; i < 40; ++i) {
+                if (!QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp), &needed)) break;
+                if (ssp.dwCurrentState == SERVICE_STOPPED) break;
+                Sleep(150);
+            }
+        }
+        StartServiceW(svc, 0, nullptr);
+        for (int i = 0; i < 40; ++i) {
+            if (!QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp), sizeof(ssp), &needed)) break;
+            if (ssp.dwCurrentState == SERVICE_RUNNING) break;
+            Sleep(150);
+        }
+        CloseServiceHandle(svc);
+    }
+    CloseServiceHandle(scm);
+}
+
 void RunHidden(const wchar_t* cmdLine) {
     wchar_t buf[1024];
     StrCopy(buf, 1024, cmdLine);
@@ -191,8 +216,10 @@ bool InstallApo(wchar_t* outMsg, size_t cap) {
 
     const wchar_t* prop2 = L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},2";
     const wchar_t* prop7 = L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},7";
+    const wchar_t* mode7 = L"{d3993a3f-99c2-4402-b5ec-a92a0367664b},7";
+    const wchar_t* defaultModeMulti = L"{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}\0";
 
-    wchar_t cur[128] = {};
+    wchar_t cur[256] = {};
     DWORD sz = sizeof(cur);
     if (RegQueryValueExW(hFx, prop2, nullptr, nullptr, reinterpret_cast<BYTE*>(cur), &sz) == ERROR_SUCCESS) {
         if (lstrcmpiW(cur, kClsidStr) != 0) {
@@ -205,14 +232,24 @@ bool InstallApo(wchar_t* outMsg, size_t cap) {
             RegSetValueExW(hFx, L"TigleSound_Backup7", 0, REG_SZ, reinterpret_cast<const BYTE*>(cur), sz);
         }
     }
+    sz = sizeof(cur);
+    DWORD type = 0;
+    if (RegQueryValueExW(hFx, mode7, nullptr, &type, reinterpret_cast<BYTE*>(cur), &sz) == ERROR_SUCCESS) {
+        if (RegQueryValueExW(hFx, L"TigleSound_BackupMode7", nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) {
+            RegSetValueExW(hFx, L"TigleSound_BackupMode7", 0, type, reinterpret_cast<const BYTE*>(cur), sz);
+        }
+    }
 
     DWORD clsidBytes = static_cast<DWORD>((StrLen(kClsidStr) + 1) * sizeof(wchar_t));
     RegSetValueExW(hFx, prop2, 0, REG_SZ, reinterpret_cast<const BYTE*>(kClsidStr), clsidBytes);
     RegSetValueExW(hFx, prop7, 0, REG_SZ, reinterpret_cast<const BYTE*>(kClsidStr), clsidBytes);
+    // REG_MULTI_SZ requires double-null terminator: 38 chars + 2 nulls = 40 wchar_t
+    DWORD modeBytes = static_cast<DWORD>((StrLen(defaultModeMulti) + 2) * sizeof(wchar_t));
+    RegSetValueExW(hFx, mode7, 0, REG_MULTI_SZ, reinterpret_cast<const BYTE*>(defaultModeMulti), modeBytes);
     RegCloseKey(hFx);
 
     // Restart Windows Audio service so audiodg.exe loads TigleSoundAPO.dll
-    RunHidden(L"cmd.exe /c net stop Audiosrv /y & net start Audiosrv");
+    RestartAudioService();
 
     if (outMsg) StrCopy(outMsg, cap, L"TigleSound APO installed on default playback device.");
     return true;
@@ -231,7 +268,8 @@ bool UninstallApo(wchar_t* outMsg, size_t cap) {
         if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, fxKey, 0, KEY_READ | KEY_WRITE, &hFx) == ERROR_SUCCESS) {
             const wchar_t* prop2 = L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},2";
             const wchar_t* prop7 = L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},7";
-            wchar_t bak[128] = {};
+            const wchar_t* mode7 = L"{d3993a3f-99c2-4402-b5ec-a92a0367664b},7";
+            wchar_t bak[256] = {};
             DWORD sz = sizeof(bak);
             if (RegQueryValueExW(hFx, L"TigleSound_Backup2", nullptr, nullptr, reinterpret_cast<BYTE*>(bak), &sz) == ERROR_SUCCESS) {
                 RegSetValueExW(hFx, prop2, 0, REG_SZ, reinterpret_cast<const BYTE*>(bak), sz);
@@ -245,6 +283,14 @@ bool UninstallApo(wchar_t* outMsg, size_t cap) {
                 RegDeleteValueW(hFx, L"TigleSound_Backup7");
             } else {
                 RegDeleteValueW(hFx, prop7);
+            }
+            sz = sizeof(bak);
+            DWORD type = 0;
+            if (RegQueryValueExW(hFx, L"TigleSound_BackupMode7", nullptr, &type, reinterpret_cast<BYTE*>(bak), &sz) == ERROR_SUCCESS) {
+                RegSetValueExW(hFx, mode7, 0, type, reinterpret_cast<const BYTE*>(bak), sz);
+                RegDeleteValueW(hFx, L"TigleSound_BackupMode7");
+            } else {
+                RegDeleteValueW(hFx, mode7);
             }
             RegCloseKey(hFx);
         }
@@ -260,7 +306,7 @@ bool UninstallApo(wchar_t* outMsg, size_t cap) {
         FreeLibrary(hDll);
     }
 
-    RunHidden(L"cmd.exe /c net stop Audiosrv /y & net start Audiosrv");
+    RestartAudioService();
     if (outMsg) StrCopy(outMsg, cap, L"TigleSound APO uninstalled.");
     return true;
 }
