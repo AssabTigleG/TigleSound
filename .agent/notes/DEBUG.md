@@ -1,3 +1,3 @@
 # DEBUG.md — TigleSound
 
-- v1 built cleanly (`13,824` B DLL + `27,136` B EXE), zero warnings, no open issues.
+- `TigleSoundAPO.dll` verified live inside `audiodg.exe`: `LockForProcess` and `APOProcess` active (`PEAK_BYPASS=0.0793457`, `PEAK_BOOST_200=0.1586914`, `PEAK_BOOST_400=0.3173828`), zero warnings, OS DLLs only. No open issues.

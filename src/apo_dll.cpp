@@ -14,14 +14,7 @@ void operator delete(void*, size_t) noexcept {}
 
 namespace {
 
-// Manual IIDs to avoid uuid.lib
-constexpr GUID kIID_IUnknown = { 0x00000000, 0x0000, 0x0000, { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
-constexpr GUID kIID_IClassFactory = { 0x00000001, 0x0000, 0x0000, { 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
-constexpr GUID kIID_IAudioProcessingObject = { 0xFD7F2B29, 0x24D0, 0x4B5C, { 0xB1, 0x77, 0x59, 0x2C, 0x39, 0xF9, 0xCA, 0x10 } };
-constexpr GUID kIID_IAudioProcessingObjectRT = { 0x9E1D6A6D, 0xDDBC, 0x4E95, { 0xA4, 0xC7, 0xAD, 0x64, 0xBA, 0x37, 0x84, 0x6C } };
-constexpr GUID kIID_IAudioProcessingObjectConfiguration = { 0x0E5ED805, 0xABA6, 0x49C3, { 0x8F, 0x9A, 0x2B, 0x8C, 0x5D, 0x9E, 0x78, 0xB3 } };
-constexpr GUID kIID_IAudioSystemEffects = { 0x5FA00F27, 0xADD6, 0x499A, { 0x8A, 0x9D, 0x6B, 0x98, 0x52, 0x1F, 0xA7, 0x5B } };
-constexpr GUID kIID_IAudioSystemEffects2 = { 0xBAFE99D2, 0x7436, 0x44CE, { 0x9E, 0x0E, 0x4D, 0x89, 0xAF, 0xBF, 0xFF, 0x56 } };
+// Use compiler intrinsic __uuidof() to avoid uuid.lib and prevent manual IID typos
 constexpr GUID kSubTypeFloat = { 0x00000003, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71 } };
 
 HINSTANCE g_hInst = nullptr;
@@ -91,17 +84,17 @@ public:
     HRESULT NonDelegatingQueryInterface(REFIID riid, void** ppv) {
         if (!ppv) return E_POINTER;
         *ppv = nullptr;
-        if (memcmp(&riid, &kIID_IUnknown, sizeof(GUID)) == 0) {
+        if (memcmp(&riid, &__uuidof(IUnknown), sizeof(GUID)) == 0) {
             *ppv = static_cast<IUnknown*>(&m_inner);
-        } else if (memcmp(&riid, &kIID_IAudioProcessingObject, sizeof(GUID)) == 0) {
+        } else if (memcmp(&riid, &__uuidof(IAudioProcessingObject), sizeof(GUID)) == 0) {
             *ppv = static_cast<IAudioProcessingObject*>(this);
-        } else if (memcmp(&riid, &kIID_IAudioProcessingObjectRT, sizeof(GUID)) == 0) {
+        } else if (memcmp(&riid, &__uuidof(IAudioProcessingObjectRT), sizeof(GUID)) == 0) {
             *ppv = static_cast<IAudioProcessingObjectRT*>(this);
-        } else if (memcmp(&riid, &kIID_IAudioProcessingObjectConfiguration, sizeof(GUID)) == 0) {
+        } else if (memcmp(&riid, &__uuidof(IAudioProcessingObjectConfiguration), sizeof(GUID)) == 0) {
             *ppv = static_cast<IAudioProcessingObjectConfiguration*>(this);
-        } else if (memcmp(&riid, &kIID_IAudioSystemEffects, sizeof(GUID)) == 0) {
+        } else if (memcmp(&riid, &__uuidof(IAudioSystemEffects), sizeof(GUID)) == 0) {
             *ppv = static_cast<IAudioSystemEffects*>(this);
-        } else if (memcmp(&riid, &kIID_IAudioSystemEffects2, sizeof(GUID)) == 0) {
+        } else if (memcmp(&riid, &__uuidof(IAudioSystemEffects2), sizeof(GUID)) == 0) {
             *ppv = static_cast<IAudioSystemEffects2*>(this);
         } else {
             return E_NOINTERFACE;
@@ -153,11 +146,11 @@ public:
         props->u32MaxOutputConnections = 1;
         props->u32MaxInstances = 0xFFFFFFFF;
         props->u32NumAPOInterfaces = 5;
-        props->iidAPOInterfaceList[0] = kIID_IAudioProcessingObject;
-        props->iidAPOInterfaceList[1] = kIID_IAudioProcessingObjectRT;
-        props->iidAPOInterfaceList[2] = kIID_IAudioProcessingObjectConfiguration;
-        props->iidAPOInterfaceList[3] = kIID_IAudioSystemEffects;
-        props->iidAPOInterfaceList[4] = kIID_IAudioSystemEffects2;
+        props->iidAPOInterfaceList[0] = __uuidof(IAudioProcessingObject);
+        props->iidAPOInterfaceList[1] = __uuidof(IAudioProcessingObjectRT);
+        props->iidAPOInterfaceList[2] = __uuidof(IAudioProcessingObjectConfiguration);
+        props->iidAPOInterfaceList[3] = __uuidof(IAudioSystemEffects);
+        props->iidAPOInterfaceList[4] = __uuidof(IAudioSystemEffects2);
         *ppRegProps = props;
         return S_OK;
     }
@@ -339,8 +332,8 @@ public:
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
         if (!ppv) return E_POINTER;
         *ppv = nullptr;
-        if (memcmp(&riid, &kIID_IUnknown, sizeof(GUID)) == 0 ||
-            memcmp(&riid, &kIID_IClassFactory, sizeof(GUID)) == 0) {
+        if (memcmp(&riid, &__uuidof(IUnknown), sizeof(GUID)) == 0 ||
+            memcmp(&riid, &__uuidof(IClassFactory), sizeof(GUID)) == 0) {
             *ppv = static_cast<IClassFactory*>(this);
             AddRef();
             return S_OK;
@@ -361,7 +354,7 @@ public:
     HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown* pUnkOuter, REFIID riid, void** ppv) override {
         if (!ppv) return E_POINTER;
         *ppv = nullptr;
-        if (pUnkOuter && memcmp(&riid, &kIID_IUnknown, sizeof(GUID)) != 0) {
+        if (pUnkOuter && memcmp(&riid, &__uuidof(IUnknown), sizeof(GUID)) != 0) {
             return CLASS_E_NOAGGREGATION;
         }
         void* mem = HeapAlloc(GetProcessHeap(), 0, sizeof(TigleSoundAPO));
