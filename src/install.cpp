@@ -177,7 +177,7 @@ bool InstallApo(wchar_t* outMsg, size_t cap) {
     CreateDirectoryW(kSharedDir, nullptr);
     StrCopy(cmd, 1024, L"icacls \"");
     StrCat(cmd, 1024, kSharedDir);
-    StrCat(cmd, 1024, L"\" /grant *S-1-1-0:(OI)(CI)M /Q");
+    StrCat(cmd, 1024, L"\" /grant *S-1-1-0:(OI)(CI)M /grant *S-1-15-2-1:(OI)(CI)M /Q");
     RunHidden(cmd);
 
     // Register COM + APO keys via DllRegisterServer
@@ -214,38 +214,45 @@ bool InstallApo(wchar_t* outMsg, size_t cap) {
         return false;
     }
 
-    const wchar_t* prop2 = L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},2";
-    const wchar_t* prop7 = L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},7";
-    const wchar_t* mode7 = L"{d3993a3f-99c2-4402-b5ec-a92a0367664b},7";
+    const wchar_t* prop6 = L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},6";
+    const wchar_t* mode6 = L"{d3993a3f-99c2-4402-b5ec-a92a0367664b},6";
     const wchar_t* defaultModeMulti = L"{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}\0";
 
     wchar_t cur[256] = {};
     DWORD sz = sizeof(cur);
-    if (RegQueryValueExW(hFx, prop2, nullptr, nullptr, reinterpret_cast<BYTE*>(cur), &sz) == ERROR_SUCCESS) {
+    if (RegQueryValueExW(hFx, prop6, nullptr, nullptr, reinterpret_cast<BYTE*>(cur), &sz) == ERROR_SUCCESS) {
         if (lstrcmpiW(cur, kClsidStr) != 0) {
-            RegSetValueExW(hFx, L"TigleSound_Backup2", 0, REG_SZ, reinterpret_cast<const BYTE*>(cur), sz);
-        }
-    }
-    sz = sizeof(cur);
-    if (RegQueryValueExW(hFx, prop7, nullptr, nullptr, reinterpret_cast<BYTE*>(cur), &sz) == ERROR_SUCCESS) {
-        if (lstrcmpiW(cur, kClsidStr) != 0) {
-            RegSetValueExW(hFx, L"TigleSound_Backup7", 0, REG_SZ, reinterpret_cast<const BYTE*>(cur), sz);
+            RegSetValueExW(hFx, L"TigleSound_Backup6", 0, REG_SZ, reinterpret_cast<const BYTE*>(cur), sz);
         }
     }
     sz = sizeof(cur);
     DWORD type = 0;
-    if (RegQueryValueExW(hFx, mode7, nullptr, &type, reinterpret_cast<BYTE*>(cur), &sz) == ERROR_SUCCESS) {
-        if (RegQueryValueExW(hFx, L"TigleSound_BackupMode7", nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) {
-            RegSetValueExW(hFx, L"TigleSound_BackupMode7", 0, type, reinterpret_cast<const BYTE*>(cur), sz);
+    if (RegQueryValueExW(hFx, mode6, nullptr, &type, reinterpret_cast<BYTE*>(cur), &sz) == ERROR_SUCCESS) {
+        if (RegQueryValueExW(hFx, L"TigleSound_BackupMode6", nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) {
+            RegSetValueExW(hFx, L"TigleSound_BackupMode6", 0, type, reinterpret_cast<const BYTE*>(cur), sz);
         }
     }
 
+    // Restore any previous EFX (,7) if we touched it earlier
+    sz = sizeof(cur);
+    if (RegQueryValueExW(hFx, L"TigleSound_Backup7", nullptr, nullptr, reinterpret_cast<BYTE*>(cur), &sz) == ERROR_SUCCESS) {
+        RegSetValueExW(hFx, L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},7", 0, REG_SZ, reinterpret_cast<const BYTE*>(cur), sz);
+        RegDeleteValueW(hFx, L"TigleSound_Backup7");
+    } else {
+        RegDeleteValueW(hFx, L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},7");
+    }
+    sz = sizeof(cur);
+    if (RegQueryValueExW(hFx, L"TigleSound_BackupMode7", nullptr, &type, reinterpret_cast<BYTE*>(cur), &sz) == ERROR_SUCCESS) {
+        RegSetValueExW(hFx, L"{d3993a3f-99c2-4402-b5ec-a92a0367664b},7", 0, type, reinterpret_cast<const BYTE*>(cur), sz);
+        RegDeleteValueW(hFx, L"TigleSound_BackupMode7");
+    } else {
+        RegDeleteValueW(hFx, L"{d3993a3f-99c2-4402-b5ec-a92a0367664b},7");
+    }
+
     DWORD clsidBytes = static_cast<DWORD>((StrLen(kClsidStr) + 1) * sizeof(wchar_t));
-    RegSetValueExW(hFx, prop2, 0, REG_SZ, reinterpret_cast<const BYTE*>(kClsidStr), clsidBytes);
-    RegSetValueExW(hFx, prop7, 0, REG_SZ, reinterpret_cast<const BYTE*>(kClsidStr), clsidBytes);
-    // REG_MULTI_SZ requires double-null terminator: 38 chars + 2 nulls = 40 wchar_t
+    RegSetValueExW(hFx, prop6, 0, REG_SZ, reinterpret_cast<const BYTE*>(kClsidStr), clsidBytes);
     DWORD modeBytes = static_cast<DWORD>((StrLen(defaultModeMulti) + 2) * sizeof(wchar_t));
-    RegSetValueExW(hFx, mode7, 0, REG_MULTI_SZ, reinterpret_cast<const BYTE*>(defaultModeMulti), modeBytes);
+    RegSetValueExW(hFx, mode6, 0, REG_MULTI_SZ, reinterpret_cast<const BYTE*>(defaultModeMulti), modeBytes);
     RegCloseKey(hFx);
 
     // Restart Windows Audio service so audiodg.exe loads TigleSoundAPO.dll
@@ -266,31 +273,23 @@ bool UninstallApo(wchar_t* outMsg, size_t cap) {
 
         HKEY hFx = nullptr;
         if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, fxKey, 0, KEY_READ | KEY_WRITE, &hFx) == ERROR_SUCCESS) {
-            const wchar_t* prop2 = L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},2";
-            const wchar_t* prop7 = L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},7";
-            const wchar_t* mode7 = L"{d3993a3f-99c2-4402-b5ec-a92a0367664b},7";
+            const wchar_t* prop6 = L"{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},6";
+            const wchar_t* mode6 = L"{d3993a3f-99c2-4402-b5ec-a92a0367664b},6";
             wchar_t bak[256] = {};
             DWORD sz = sizeof(bak);
-            if (RegQueryValueExW(hFx, L"TigleSound_Backup2", nullptr, nullptr, reinterpret_cast<BYTE*>(bak), &sz) == ERROR_SUCCESS) {
-                RegSetValueExW(hFx, prop2, 0, REG_SZ, reinterpret_cast<const BYTE*>(bak), sz);
-                RegDeleteValueW(hFx, L"TigleSound_Backup2");
+            if (RegQueryValueExW(hFx, L"TigleSound_Backup6", nullptr, nullptr, reinterpret_cast<BYTE*>(bak), &sz) == ERROR_SUCCESS) {
+                RegSetValueExW(hFx, prop6, 0, REG_SZ, reinterpret_cast<const BYTE*>(bak), sz);
+                RegDeleteValueW(hFx, L"TigleSound_Backup6");
             } else {
-                RegDeleteValueW(hFx, prop2);
-            }
-            sz = sizeof(bak);
-            if (RegQueryValueExW(hFx, L"TigleSound_Backup7", nullptr, nullptr, reinterpret_cast<BYTE*>(bak), &sz) == ERROR_SUCCESS) {
-                RegSetValueExW(hFx, prop7, 0, REG_SZ, reinterpret_cast<const BYTE*>(bak), sz);
-                RegDeleteValueW(hFx, L"TigleSound_Backup7");
-            } else {
-                RegDeleteValueW(hFx, prop7);
+                RegDeleteValueW(hFx, prop6);
             }
             sz = sizeof(bak);
             DWORD type = 0;
-            if (RegQueryValueExW(hFx, L"TigleSound_BackupMode7", nullptr, &type, reinterpret_cast<BYTE*>(bak), &sz) == ERROR_SUCCESS) {
-                RegSetValueExW(hFx, mode7, 0, type, reinterpret_cast<const BYTE*>(bak), sz);
-                RegDeleteValueW(hFx, L"TigleSound_BackupMode7");
+            if (RegQueryValueExW(hFx, L"TigleSound_BackupMode6", nullptr, &type, reinterpret_cast<BYTE*>(bak), &sz) == ERROR_SUCCESS) {
+                RegSetValueExW(hFx, mode6, 0, type, reinterpret_cast<const BYTE*>(bak), sz);
+                RegDeleteValueW(hFx, L"TigleSound_BackupMode6");
             } else {
-                RegDeleteValueW(hFx, mode7);
+                RegDeleteValueW(hFx, mode6);
             }
             RegCloseKey(hFx);
         }

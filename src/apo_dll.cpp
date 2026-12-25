@@ -21,6 +21,7 @@ constexpr GUID kIID_IAudioProcessingObject = { 0xFD7F2B29, 0x24D0, 0x4B5C, { 0xB
 constexpr GUID kIID_IAudioProcessingObjectRT = { 0x9E1D6A6D, 0xDDBC, 0x4E95, { 0xA4, 0xC7, 0xAD, 0x64, 0xBA, 0x37, 0x84, 0x6C } };
 constexpr GUID kIID_IAudioProcessingObjectConfiguration = { 0x0E5ED805, 0xABA6, 0x49C3, { 0x8F, 0x9A, 0x2B, 0x8C, 0x5D, 0x9E, 0x78, 0xB3 } };
 constexpr GUID kIID_IAudioSystemEffects = { 0x5FA00F27, 0xADD6, 0x499A, { 0x8A, 0x9D, 0x6B, 0x98, 0x52, 0x1F, 0xA7, 0x5B } };
+constexpr GUID kIID_IAudioSystemEffects2 = { 0xBAFE99D2, 0x7436, 0x44CE, { 0x9E, 0x0E, 0x4D, 0x89, 0xAF, 0xBF, 0xFF, 0x56 } };
 constexpr GUID kSubTypeFloat = { 0x00000003, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71 } };
 
 HINSTANCE g_hInst = nullptr;
@@ -46,10 +47,26 @@ class TigleSoundAPO :
     public IAudioProcessingObject,
     public IAudioProcessingObjectRT,
     public IAudioProcessingObjectConfiguration,
-    public IAudioSystemEffects {
+    public IAudioSystemEffects2 {
 public:
-    TigleSoundAPO() : m_ref(1), m_locked(false), m_channels(2), m_sampleRate(48000.0f),
-                      m_hFile(INVALID_HANDLE_VALUE), m_hMap(nullptr), m_params(nullptr) {
+    struct InnerUnknown : public IUnknown {
+        TigleSoundAPO* owner;
+        HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+            return owner->NonDelegatingQueryInterface(riid, ppv);
+        }
+        ULONG STDMETHODCALLTYPE AddRef() override {
+            return owner->NonDelegatingAddRef();
+        }
+        ULONG STDMETHODCALLTYPE Release() override {
+            return owner->NonDelegatingRelease();
+        }
+    };
+
+    explicit TigleSoundAPO(IUnknown* pUnkOuter)
+        : m_ref(1), m_locked(false), m_channels(2), m_sampleRate(48000.0f),
+          m_hFile(INVALID_HANDLE_VALUE), m_hMap(nullptr), m_params(nullptr) {
+        m_inner.owner = this;
+        m_pUnkOuter = pUnkOuter ? pUnkOuter : &m_inner;
         InterlockedIncrement(&g_objCount);
         OpenSharedParams();
     }
@@ -59,12 +76,24 @@ public:
         InterlockedDecrement(&g_objCount);
     }
 
-    // IUnknown
+    // Delegating IUnknown
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
+        return m_pUnkOuter->QueryInterface(riid, ppv);
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override {
+        return m_pUnkOuter->AddRef();
+    }
+    ULONG STDMETHODCALLTYPE Release() override {
+        return m_pUnkOuter->Release();
+    }
+
+    // Non-delegating IUnknown
+    HRESULT NonDelegatingQueryInterface(REFIID riid, void** ppv) {
         if (!ppv) return E_POINTER;
         *ppv = nullptr;
-        if (memcmp(&riid, &kIID_IUnknown, sizeof(GUID)) == 0 ||
-            memcmp(&riid, &kIID_IAudioProcessingObject, sizeof(GUID)) == 0) {
+        if (memcmp(&riid, &kIID_IUnknown, sizeof(GUID)) == 0) {
+            *ppv = static_cast<IUnknown*>(&m_inner);
+        } else if (memcmp(&riid, &kIID_IAudioProcessingObject, sizeof(GUID)) == 0) {
             *ppv = static_cast<IAudioProcessingObject*>(this);
         } else if (memcmp(&riid, &kIID_IAudioProcessingObjectRT, sizeof(GUID)) == 0) {
             *ppv = static_cast<IAudioProcessingObjectRT*>(this);
@@ -72,18 +101,20 @@ public:
             *ppv = static_cast<IAudioProcessingObjectConfiguration*>(this);
         } else if (memcmp(&riid, &kIID_IAudioSystemEffects, sizeof(GUID)) == 0) {
             *ppv = static_cast<IAudioSystemEffects*>(this);
+        } else if (memcmp(&riid, &kIID_IAudioSystemEffects2, sizeof(GUID)) == 0) {
+            *ppv = static_cast<IAudioSystemEffects2*>(this);
         } else {
             return E_NOINTERFACE;
         }
-        AddRef();
+        reinterpret_cast<IUnknown*>(*ppv)->AddRef();
         return S_OK;
     }
 
-    ULONG STDMETHODCALLTYPE AddRef() override {
+    ULONG NonDelegatingAddRef() {
         return static_cast<ULONG>(InterlockedIncrement(&m_ref));
     }
 
-    ULONG STDMETHODCALLTYPE Release() override {
+    ULONG NonDelegatingRelease() {
         ULONG r = static_cast<ULONG>(InterlockedDecrement(&m_ref));
         if (r == 0) {
             this->~TigleSoundAPO();
@@ -106,12 +137,12 @@ public:
 
     HRESULT STDMETHODCALLTYPE GetRegistrationProperties(APO_REG_PROPERTIES** ppRegProps) override {
         if (!ppRegProps) return E_POINTER;
-        const size_t sz = sizeof(APO_REG_PROPERTIES) + 3 * sizeof(IID);
+        const size_t sz = sizeof(APO_REG_PROPERTIES) + 4 * sizeof(IID);
         auto* props = static_cast<APO_REG_PROPERTIES*>(CoTaskMemAlloc(sz));
         if (!props) return E_OUTOFMEMORY;
         memset(props, 0, sz);
         props->clsid = TigleSound::CLSID_TigleSoundAPO;
-        props->Flags = static_cast<APO_FLAG>(APO_FLAG_INPLACE | APO_FLAG_DEFAULT);
+        props->Flags = static_cast<APO_FLAG>(APO_FLAG_INPLACE | APO_FLAG_FRAMESPERSECOND_MUST_MATCH | APO_FLAG_BITSPERSAMPLE_MUST_MATCH);
         TigleSound::StrCopy(props->szFriendlyName, 256, L"TigleSound Audio Booster APO");
         TigleSound::StrCopy(props->szCopyrightInfo, 256, L"TigleSound");
         props->u32MajorVersion = 1;
@@ -120,13 +151,30 @@ public:
         props->u32MaxInputConnections = 1;
         props->u32MinOutputConnections = 1;
         props->u32MaxOutputConnections = 1;
-        props->u32MaxInstances = 16;
-        props->u32NumAPOInterfaces = 4;
+        props->u32MaxInstances = 0xFFFFFFFF;
+        props->u32NumAPOInterfaces = 5;
         props->iidAPOInterfaceList[0] = kIID_IAudioProcessingObject;
         props->iidAPOInterfaceList[1] = kIID_IAudioProcessingObjectRT;
         props->iidAPOInterfaceList[2] = kIID_IAudioProcessingObjectConfiguration;
         props->iidAPOInterfaceList[3] = kIID_IAudioSystemEffects;
+        props->iidAPOInterfaceList[4] = kIID_IAudioSystemEffects2;
         *ppRegProps = props;
+        return S_OK;
+    }
+
+    // IAudioSystemEffects2
+    HRESULT STDMETHODCALLTYPE GetEffectsList(LPGUID* ppEffectsIds, UINT* pcEffects, HANDLE) override {
+        if (!ppEffectsIds || !pcEffects) return E_POINTER;
+        constexpr GUID kEffectOther = { 0xE4870E26, 0x3CC5, 0x4CD2, { 0xBA, 0x46, 0xCA, 0x0A, 0x9A, 0x70, 0xED, 0x04 } };
+        auto* list = static_cast<LPGUID>(CoTaskMemAlloc(sizeof(GUID)));
+        if (!list) {
+            *ppEffectsIds = nullptr;
+            *pcEffects = 0;
+            return E_OUTOFMEMORY;
+        }
+        *list = kEffectOther;
+        *ppEffectsIds = list;
+        *pcEffects = 1;
         return S_OK;
     }
 
@@ -271,6 +319,8 @@ private:
         if (m_hFile != INVALID_HANDLE_VALUE) { CloseHandle(m_hFile); m_hFile = INVALID_HANDLE_VALUE; }
     }
 
+    InnerUnknown m_inner;
+    IUnknown* m_pUnkOuter;
     volatile LONG m_ref;
     bool m_locked;
     int m_channels;
@@ -309,12 +359,16 @@ public:
     }
 
     HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown* pUnkOuter, REFIID riid, void** ppv) override {
-        if (pUnkOuter) return CLASS_E_NOAGGREGATION;
+        if (!ppv) return E_POINTER;
+        *ppv = nullptr;
+        if (pUnkOuter && memcmp(&riid, &kIID_IUnknown, sizeof(GUID)) != 0) {
+            return CLASS_E_NOAGGREGATION;
+        }
         void* mem = HeapAlloc(GetProcessHeap(), 0, sizeof(TigleSoundAPO));
         if (!mem) return E_OUTOFMEMORY;
-        auto* obj = new (mem) TigleSoundAPO();
-        HRESULT hr = obj->QueryInterface(riid, ppv);
-        obj->Release();
+        auto* obj = new (mem) TigleSoundAPO(pUnkOuter);
+        HRESULT hr = obj->NonDelegatingQueryInterface(riid, ppv);
+        obj->NonDelegatingRelease();
         return hr;
     }
 
@@ -392,17 +446,18 @@ extern "C" HRESULT __stdcall DllRegisterServer() {
     SetRegStr(HKEY_LOCAL_MACHINE, key, L"Copyright", L"TigleSound");
     SetRegDword(HKEY_LOCAL_MACHINE, key, L"MajorVersion", 1);
     SetRegDword(HKEY_LOCAL_MACHINE, key, L"MinorVersion", 0);
-    SetRegDword(HKEY_LOCAL_MACHINE, key, L"Flags", APO_FLAG_INPLACE | APO_FLAG_DEFAULT);
+    SetRegDword(HKEY_LOCAL_MACHINE, key, L"Flags", APO_FLAG_INPLACE | APO_FLAG_FRAMESPERSECOND_MUST_MATCH | APO_FLAG_BITSPERSAMPLE_MUST_MATCH);
     SetRegDword(HKEY_LOCAL_MACHINE, key, L"MinInputConnections", 1);
     SetRegDword(HKEY_LOCAL_MACHINE, key, L"MaxInputConnections", 1);
     SetRegDword(HKEY_LOCAL_MACHINE, key, L"MinOutputConnections", 1);
     SetRegDword(HKEY_LOCAL_MACHINE, key, L"MaxOutputConnections", 1);
-    SetRegDword(HKEY_LOCAL_MACHINE, key, L"MaxInstances", 16);
-    SetRegDword(HKEY_LOCAL_MACHINE, key, L"NumAPOInterfaces", 4);
+    SetRegDword(HKEY_LOCAL_MACHINE, key, L"MaxInstances", 0xFFFFFFFF);
+    SetRegDword(HKEY_LOCAL_MACHINE, key, L"NumAPOInterfaces", 5);
     SetRegStr(HKEY_LOCAL_MACHINE, key, L"APOInterface0", L"{FD7F2B29-24D0-4B5C-B177-592C39F9CA10}");
     SetRegStr(HKEY_LOCAL_MACHINE, key, L"APOInterface1", L"{9E1D6A6D-DDBC-4E95-A4C7-AD64BA37846C}");
     SetRegStr(HKEY_LOCAL_MACHINE, key, L"APOInterface2", L"{0E5ED805-ABA6-49C3-8F9A-2B8C5D9E78B3}");
     SetRegStr(HKEY_LOCAL_MACHINE, key, L"APOInterface3", L"{5FA00F27-ADD6-499A-8A9D-6B98521FA75B}");
+    SetRegStr(HKEY_LOCAL_MACHINE, key, L"APOInterface4", L"{BAFE99D2-7436-44CE-9E0E-4D89AFBFFF56}");
     return S_OK;
 }
 
