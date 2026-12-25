@@ -52,6 +52,7 @@ void LoadConfig(AppConfig* cfg) {
     cfg->params.bassPct    = GetIniInt(L"BassPct", 25, ini);
     cfg->params.clarityPct = GetIniInt(L"ClarityPct", 30, ini);
     cfg->preset            = GetIniInt(L"Preset", 1, ini);
+    cfg->startMinimized    = GetIniInt(L"StartMinimized", 0, ini);
 
     for (int i = 0; i < kEqBands; ++i) {
         wchar_t key[16], idx[16];
@@ -73,6 +74,7 @@ void SaveConfig(const AppConfig* cfg) {
     FormatInt(buf, 32, cfg->params.bassPct);    WritePrivateProfileStringW(L"Settings", L"BassPct", buf, ini);
     FormatInt(buf, 32, cfg->params.clarityPct); WritePrivateProfileStringW(L"Settings", L"ClarityPct", buf, ini);
     FormatInt(buf, 32, cfg->preset);            WritePrivateProfileStringW(L"Settings", L"Preset", buf, ini);
+    FormatInt(buf, 32, cfg->startMinimized);    WritePrivateProfileStringW(L"Settings", L"StartMinimized", buf, ini);
 
     for (int i = 0; i < kEqBands; ++i) {
         wchar_t key[16], idx[16];

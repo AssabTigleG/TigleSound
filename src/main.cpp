@@ -15,6 +15,7 @@ constexpr int  kIdBtnPower       = 1001;
 constexpr int  kIdComboPreset    = 1002;
 constexpr int  kIdBtnInstall     = 1003;
 constexpr int  kIdBtnResetEq     = 1004;
+constexpr int  kIdBtnStartup     = 1005;
 constexpr int  kIdSliderBoost    = 1100;
 constexpr int  kIdSliderDyn      = 1101;
 constexpr int  kIdSliderBass     = 1102;
@@ -26,6 +27,7 @@ constexpr int  kIdStatusLbl      = 1300;
 constexpr int  kMenuOpen         = 2001;
 constexpr int  kMenuToggle       = 2002;
 constexpr int  kMenuStartup      = 2003;
+constexpr int  kMenuStartMin     = 2004;
 constexpr int  kMenuExit         = 2099;
 
 struct AppState {
@@ -44,6 +46,7 @@ struct AppState {
     HWND cbPreset = nullptr;
     HWND btnInstall = nullptr;
     HWND btnResetEq = nullptr;
+    HWND btnStartup = nullptr;
     HWND sliders[4] = {};
     HWND sliderVals[4] = {};
     HWND eqSliders[TigleSound::kEqBands] = {};
@@ -121,6 +124,11 @@ void SyncUiFromConfig() {
     SetWindowTextW(g_app.btnPower, g_app.cfg.params.enabled ? L"Power: ON" : L"Power: BYPASS");
     InvalidateRect(g_app.btnPower, nullptr, TRUE);
 
+    if (g_app.btnStartup) {
+        SetWindowTextW(g_app.btnStartup, TigleSound::IsRunAtStartup() ? L"Startup: ON" : L"Startup: OFF");
+        InvalidateRect(g_app.btnStartup, nullptr, TRUE);
+    }
+
     SendMessageW(g_app.cbPreset, CB_SETCURSEL, static_cast<WPARAM>(g_app.cfg.preset), 0);
 
     SendMessageW(g_app.sliders[0], TBM_SETPOS, TRUE, g_app.cfg.params.boostPct);
@@ -147,7 +155,8 @@ void ShowTrayMenu(HWND hwnd) {
     AppendMenuW(menu, MF_STRING, kMenuOpen, L"Open TigleSound");
     SetMenuDefaultItem(menu, kMenuOpen, FALSE);
     AppendMenuW(menu, MF_STRING | (g_app.cfg.params.enabled ? MF_CHECKED : 0), kMenuToggle, L"Enable Boost");
-    AppendMenuW(menu, MF_STRING | (TigleSound::IsRunAtStartup() ? MF_CHECKED : 0), kMenuStartup, L"Run at Windows Startup");
+    AppendMenuW(menu, MF_STRING | (TigleSound::IsRunAtStartup() ? MF_CHECKED : 0), kMenuStartup, L"Run at Windows Startup (Minimized)");
+    AppendMenuW(menu, MF_STRING | (g_app.cfg.startMinimized ? MF_CHECKED : 0), kMenuStartMin, L"Start Minimized");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuExit, L"Exit");
 
@@ -162,6 +171,7 @@ void ShowTrayMenu(HWND hwnd) {
 LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_CREATE: {
+            g_app.hwnd = hwnd;
             BOOL dark = TRUE;
             DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
 
@@ -223,10 +233,14 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 SendMessageW(g_app.sliderVals[i], WM_SETFONT, reinterpret_cast<WPARAM>(g_app.fontBold), TRUE);
             }
 
-            // 10-Band EQ header + Reset button
+            // 10-Band EQ header + Startup + Reset button
             HWND lblEq = CreateWindowW(L"STATIC", L"10-Band Equalizer (-12 dB to +12 dB)", WS_CHILD | WS_VISIBLE,
-                                       14, 204, 280, 20, hwnd, nullptr, g_app.hInst, nullptr);
+                                       14, 204, 268, 20, hwnd, nullptr, g_app.hInst, nullptr);
             SendMessageW(lblEq, WM_SETFONT, reinterpret_cast<WPARAM>(g_app.fontBold), TRUE);
+
+            g_app.btnStartup = CreateWindowW(L"BUTTON", L"Startup: OFF", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                                             290, 200, 88, 24, hwnd,
+                                             reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdBtnStartup)), g_app.hInst, nullptr);
 
             g_app.btnResetEq = CreateWindowW(L"BUTTON", L"Reset EQ", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
                                              384, 200, 88, 24, hwnd,
@@ -290,6 +304,12 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                     ? (pressed ? RGB(20, 130, 185) : RGB(32, 160, 220))
                     : (pressed ? RGB(68, 70, 82) : RGB(52, 54, 66));
                 border = g_app.cfg.params.enabled ? RGB(80, 195, 250) : RGB(90, 92, 105);
+            } else if (id == kIdBtnStartup) {
+                bool on = TigleSound::IsRunAtStartup();
+                bg = on
+                    ? (pressed ? RGB(20, 110, 160) : RGB(28, 125, 175))
+                    : (pressed ? RGB(58, 64, 80) : RGB(42, 46, 58));
+                border = on ? RGB(70, 175, 225) : RGB(76, 82, 100);
             } else if (pressed) {
                 bg = RGB(58, 64, 80);
             }
@@ -334,6 +354,11 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 }
                 return 0;
             }
+            if (id == kIdBtnStartup) {
+                TigleSound::SetRunAtStartup(!TigleSound::IsRunAtStartup());
+                SyncUiFromConfig();
+                return 0;
+            }
             if (id == kIdBtnResetEq) {
                 for (int i = 0; i < TigleSound::kEqBands; ++i) g_app.cfg.params.eqDb[i] = 0;
                 g_app.cfg.preset = 0;
@@ -375,6 +400,12 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             }
             if (id == kMenuStartup) {
                 TigleSound::SetRunAtStartup(!TigleSound::IsRunAtStartup());
+                SyncUiFromConfig();
+                return 0;
+            }
+            if (id == kMenuStartMin) {
+                g_app.cfg.startMinimized = g_app.cfg.startMinimized ? 0 : 1;
+                TigleSound::SaveConfig(&g_app.cfg);
                 return 0;
             }
             if (id == kMenuExit) {
@@ -507,7 +538,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
     TigleSound::StrCopy(g_app.nid.szTip, 128, L"TigleSound Audio Booster");
     Shell_NotifyIconW(NIM_ADD, &g_app.nid);
 
-    if (!HasFlag(cmdLine, L"--minimized")) {
+    if (!HasFlag(cmdLine, L"--minimized") && !g_app.cfg.startMinimized) {
         ShowWindow(g_app.hwnd, SW_SHOWNORMAL);
     }
 

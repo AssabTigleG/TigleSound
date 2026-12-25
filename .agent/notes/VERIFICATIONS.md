@@ -9,3 +9,7 @@
   - `PEAK_BYPASS` (`enabled=0`): `0.0793457`
   - `PEAK_BOOST_200` (`enabled=1, boostPct=200`): `0.1586914` (`2.000x`)
   - `PEAK_BOOST_400` (`enabled=1, boostPct=400`): `0.3173828` (`4.000x`)
+
+- **Startup UI Sync & Minimized Startup (2026-12-25)**:
+  - Fixed `WM_CREATE` (`g_app.hwnd = hwnd` before `SyncUiFromConfig()`) -> `POWER=Power: BYPASS`, `PRESET_IDX=4`, `STARTUP_BTN=Startup: ON`, `VALS=175%,40%,75%,25%` on cold launch.
+  - `--minimized` and `[Settings] StartMinimized=1` start hidden in tray (`MINIMIZED_VISIBLE=False`).

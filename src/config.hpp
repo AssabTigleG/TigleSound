@@ -7,6 +7,7 @@ namespace TigleSound {
 struct AppConfig {
     SoundParams params;
     int preset;
+    int startMinimized;
 };
 
 void GetIniPath(wchar_t* outPath, size_t cap);
