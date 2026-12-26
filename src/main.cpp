@@ -28,6 +28,7 @@ constexpr int  kMenuOpen         = 2001;
 constexpr int  kMenuToggle       = 2002;
 constexpr int  kMenuStartup      = 2003;
 constexpr int  kMenuStartMin     = 2004;
+constexpr int  kMenuPresetBase   = 2010; // 2011..2015
 constexpr int  kMenuExit         = 2099;
 
 struct AppState {
@@ -150,13 +151,40 @@ void CommitParams() {
     TigleSound::SaveConfig(&g_app.cfg);
 }
 
+void EnableDarkMenus() {
+    HMODULE hUx = GetModuleHandleW(L"uxtheme.dll");
+    if (!hUx) hUx = LoadLibraryW(L"uxtheme.dll");
+    if (hUx) {
+        using FnSetPreferredAppMode = int(WINAPI*)(int);
+        auto fn = reinterpret_cast<FnSetPreferredAppMode>(GetProcAddress(hUx, MAKEINTRESOURCEA(135)));
+        if (fn) fn(2); // ForceDark
+    }
+}
+
 void ShowTrayMenu(HWND hwnd) {
     HMENU menu = CreatePopupMenu();
+    HMENU presetMenu = CreatePopupMenu();
+
     AppendMenuW(menu, MF_STRING, kMenuOpen, L"Open TigleSound");
     SetMenuDefaultItem(menu, kMenuOpen, FALSE);
-    AppendMenuW(menu, MF_STRING | (g_app.cfg.params.enabled ? MF_CHECKED : 0), kMenuToggle, L"Enable Boost");
-    AppendMenuW(menu, MF_STRING | (TigleSound::IsRunAtStartup() ? MF_CHECKED : 0), kMenuStartup, L"Run at Windows Startup (Minimized)");
-    AppendMenuW(menu, MF_STRING | (g_app.cfg.startMinimized ? MF_CHECKED : 0), kMenuStartMin, L"Start Minimized");
+
+    wchar_t boostLbl[64], pct[16];
+    TigleSound::StrCopy(boostLbl, 64, L"Enable Boost (");
+    TigleSound::FormatInt(pct, 16, g_app.cfg.params.boostPct);
+    TigleSound::StrCat(boostLbl, 64, pct);
+    TigleSound::StrCat(boostLbl, 64, L"%)");
+    AppendMenuW(menu, MF_STRING | (g_app.cfg.params.enabled ? MF_CHECKED : 0), kMenuToggle, boostLbl);
+
+    const wchar_t* presets[] = { L"Custom", L"General Boost", L"Music", L"Voice / Movie", L"Bass Heavy", L"Flat" };
+    for (int i = 1; i <= 5; ++i) {
+        UINT flags = MF_STRING | (g_app.cfg.preset == i ? MF_CHECKED : 0);
+        AppendMenuW(presetMenu, flags, static_cast<UINT_PTR>(kMenuPresetBase + i), presets[i]);
+    }
+    AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(presetMenu), L"Presets");
+
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (TigleSound::IsRunAtStartup() ? MF_CHECKED : 0), kMenuStartup, L"Run at Windows Startup");
+    AppendMenuW(menu, MF_STRING | (g_app.cfg.startMinimized ? MF_CHECKED : 0), kMenuStartMin, L"Start Minimized to Tray");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, kMenuExit, L"Exit");
 
@@ -408,6 +436,12 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 TigleSound::SaveConfig(&g_app.cfg);
                 return 0;
             }
+            if (id > kMenuPresetBase && id <= kMenuPresetBase + 5) {
+                TigleSound::ApplyPreset(&g_app.cfg, id - kMenuPresetBase);
+                SyncUiFromConfig();
+                CommitParams();
+                return 0;
+            }
             if (id == kMenuExit) {
                 DestroyWindow(hwnd);
                 return 0;
@@ -453,6 +487,13 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 ShowTrayMenu(hwnd);
             }
             return 0;
+
+        case WM_SYSCOMMAND:
+            if ((wParam & 0xFFF0) == SC_MINIMIZE) {
+                ShowWindow(hwnd, SW_HIDE);
+                return 0;
+            }
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
 
         case WM_CLOSE:
             ShowWindow(hwnd, SW_HIDE);
@@ -505,6 +546,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR cmdLine, int) {
     }
 
     g_app.hInst = hInst;
+    EnableDarkMenus();
     TigleSound::LoadConfig(&g_app.cfg);
     TigleSound::PublishParams(&g_app.cfg.params);
 
